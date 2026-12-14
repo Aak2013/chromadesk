@@ -4,7 +4,7 @@ Pipeline: RGBA image -> weighted quantized dominant cluster -> mean RGB -> Oklch
 Manual corrections live in overrides.json next to this file.
 Requires: pip install coloraide
 """
-
+# AI generated
 from __future__ import annotations
 
 import json

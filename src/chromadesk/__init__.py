@@ -15,4 +15,4 @@ logging.basicConfig(
 )
 log = logging.getLogger("chromadesk")
 
-log.info("[init] chromadesk")
+log.info("initialized chromadesk")
