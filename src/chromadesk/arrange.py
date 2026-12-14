@@ -14,10 +14,11 @@ split, so the width never drops below the number of grays.
 from __future__ import annotations
 
 import math
+from collections import Counter
 
 from chromadesk import log
 from chromadesk.color import Oklch, colors_for
-from chromadesk.icons import extract_icons
+from chromadesk.icons import IconOrigin, extract_icons
 from chromadesk.screen import grid_size
 
 HUE_BINS = 36  # 10 degree buckets for the ring cut
@@ -69,8 +70,11 @@ def build(colors: dict[str, Oklch], width: int) -> list[list[str]]:
 
 
 def arrange() -> list[list[str]]:
-    icons = extract_icons()
-    colors = colors_for(icons)
+    origins: dict[str, IconOrigin] = {}
+    icons = extract_icons(origins=origins)
+    colors = colors_for(icons, origins)
+    if origins:
+        log.info("icon sources: %s", dict(Counter(o.method for o in origins.values())))
     if not colors:
         log.warning("No colored icons to arrange")
         return []

@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import os
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Generator, Iterable
 from uuid import UUID
@@ -30,6 +31,28 @@ _IID_SHELL_LINK_W = UUID("000214f9-0000-0000-c000-000000000046")
 _IID_PERSIST_FILE = UUID("0000010b-0000-0000-c000-000000000046")
 
 failed_items: list[str] = []
+
+
+@dataclass(frozen=True)
+class IconOrigin:
+    """Which API produced an icon, and at what source size."""
+
+    method: str
+    size: tuple[int, int]
+    detail: str = ""
+
+    def __str__(self) -> str:
+        text = f"{self.method} {self.size[0]}x{self.size[1]}"
+        return f"{text} {self.detail}" if self.detail else text
+
+
+def _remember(
+    origins: dict[str, IconOrigin] | None, path: str, origin: IconOrigin
+) -> None:
+    if origins is not None:
+        origins[path] = origin
+
+
 files = col.scan()
 
 
@@ -205,7 +228,7 @@ def _owned_com_pointer(
             _com_method(pointer, 2, ctypes.c_ulong, [])(pointer)
 
 
-def _shell_item_hicon(item_path: str) -> ctypes.c_void_p:
+def _shell_item_hicon(item_path: str) -> tuple[ctypes.c_void_p, tuple[int, int]]:
     _, shell32, user32, gdi32 = _win32_apis()
     iid = _GUID.from_uuid(_IID_SHELL_ITEM_IMAGE_FACTORY)
     item = ctypes.c_void_p()
@@ -245,7 +268,7 @@ def _shell_item_hicon(item_path: str) -> ctypes.c_void_p:
                 icon = user32.CreateIconIndirect(ctypes.byref(info))
                 if not icon:
                     raise ctypes.WinError(ctypes.get_last_error())
-                return icon
+                return icon, (dimensions.bmWidth, dimensions.bmHeight)
             finally:
                 gdi32.DeleteObject(mask)
         finally:
@@ -358,7 +381,9 @@ def _shortcut_metadata(shortcut_path: str) -> tuple[str, int, str]:
             return icon_buffer.value, icon_index.value, target_buffer.value
 
 
-def _image_from_extracted_icon(icon_path: str, icon_index: int) -> PILImage | None:
+def _image_from_extracted_icon(
+    icon_path: str, icon_index: int
+) -> tuple[PILImage | None, str]:
     _, shell32, user32, _ = _win32_apis()
     large_icon = ctypes.c_void_p()
     small_icon = ctypes.c_void_p()
@@ -367,10 +392,13 @@ def _image_from_extracted_icon(icon_path: str, icon_index: int) -> PILImage | No
         ctypes.byref(small_icon), 1,
     )
     if not count:
-        return None
+        return None, ""
     try:
-        icon = large_icon if large_icon else small_icon
-        return _hicon_to_pil(icon) if icon else None
+        if large_icon:
+            return _hicon_to_pil(large_icon), "large"
+        if small_icon:
+            return _hicon_to_pil(small_icon), "small"
+        return None, ""
     finally:
         if large_icon:
             user32.DestroyIcon(large_icon)
@@ -378,8 +406,15 @@ def _image_from_extracted_icon(icon_path: str, icon_index: int) -> PILImage | No
             user32.DestroyIcon(small_icon)
 
 
-def extract_icon(item_path: str | os.PathLike[str]) -> PILImage | None:
-    """Extract one Windows shell icon into a detached RGBA Pillow image."""
+def extract_icon(
+    item_path: str | os.PathLike[str],
+    origins: dict[str, IconOrigin] | None = None,
+) -> PILImage | None:
+    """Extract one Windows shell icon into a detached RGBA Pillow image.
+
+    When `origins` is given, the API and source size behind the image land there:
+    a 32px fallback painted onto a 256px canvas is invisible in the pixels alone.
+    """
     path = os.fspath(item_path)
     if os.name != "nt":
         cd.log.error("Cannot extract icon for %r: Windows is required", path)
@@ -390,9 +425,12 @@ def extract_icon(item_path: str | os.PathLike[str]) -> PILImage | None:
     try:
         with _com_apartment():
             try:
-                return _hicon_image(path)
+                image, size = _hicon_image(path)
             except OSError as exc:
                 cd.log.debug("Shell image factory failed for %r: %s", path, exc)
+            else:
+                _remember(origins, path, IconOrigin("shell-item-image", size))
+                return image
 
             if Path(path).suffix.lower() == ".lnk":
                 try:
@@ -409,7 +447,7 @@ def extract_icon(item_path: str | os.PathLike[str]) -> PILImage | None:
                         candidates.append(target)
                     for candidate in candidates:
                         try:
-                            image = _image_from_extracted_icon(candidate, icon_index)
+                            image, which = _image_from_extracted_icon(candidate, icon_index)
                         except OSError as exc:
                             cd.log.debug(
                                 "ExtractIconEx failed for %r (icon %d): %s",
@@ -417,6 +455,13 @@ def extract_icon(item_path: str | os.PathLike[str]) -> PILImage | None:
                             )
                         else:
                             if image is not None:
+                                _remember(
+                                    origins, path,
+                                    IconOrigin(
+                                        "extracticon", (0, 0),
+                                        f"{Path(candidate).name}#{icon_index} {which}",
+                                    ),
+                                )
                                 return image
 
             if path.lower().startswith("shell:appsfolder"):
@@ -434,24 +479,25 @@ def extract_icon(item_path: str | os.PathLike[str]) -> PILImage | None:
     return None
 
 
-def _hicon_image(item_path: str) -> PILImage:
+def _hicon_image(item_path: str) -> tuple[PILImage, tuple[int, int]]:
     _, _, user32, _ = _win32_apis()
-    icon = _shell_item_hicon(item_path)
+    icon, size = _shell_item_hicon(item_path)
     try:
-        return _hicon_to_pil(icon)
+        return _hicon_to_pil(icon), size
     finally:
         user32.DestroyIcon(icon)
 
 
 def extract_icons(
     item_paths: Iterable[str | os.PathLike[str]] | None = None,
+    origins: dict[str, IconOrigin] | None = None,
 ) -> dict[str, PILImage]:
     """Extract icons for supplied paths, defaulting to collected desktop links."""
     paths = files if item_paths is None else item_paths
     images: dict[str, PILImage] = {}
     for item_path in paths:
         path = os.fspath(item_path)
-        image = extract_icon(path)
+        image = extract_icon(path, origins)
         if image is not None:
             images[path] = image
     return images
