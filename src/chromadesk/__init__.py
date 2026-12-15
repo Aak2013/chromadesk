@@ -2,8 +2,9 @@ __version__ = "0.0.0"
 
 import datetime as dt
 import logging
+import os
 
-logname = dt.date.today().strftime("%Y-%m-%d") + ".log"
+logname = os.environ.get("CHROMADESK_LOG") or dt.date.today().strftime("%Y-%m-%d") + ".log"
 
 logging.basicConfig(
     filename=logname,

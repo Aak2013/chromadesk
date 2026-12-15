@@ -88,6 +88,9 @@ def sample_icon(img: Image.Image) -> Sample | None:
         bucket = _quantize((r, g, b))
         weighted[bucket] = weighted.get(bucket, 0.0) + w
 
+    if not weighted:
+        cd.log.warning("No visible pixels in image, no color")
+        return None
     peak = max(weighted, key=weighted.__getitem__)
 
     # mean of the original pixels inside the peak bucket (quantized values distort)

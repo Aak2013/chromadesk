@@ -6,7 +6,7 @@ paths = [
     os.path.join(os.path.expanduser("~"), "OneDrive", "Desktop"),
     r"C:\Users\Public\Desktop",
 ]
-print(paths)
+
 
 def scan():
     files: set[str] = set()

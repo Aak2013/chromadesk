@@ -53,7 +53,21 @@ def _remember(
         origins[path] = origin
 
 
-files = col.scan()
+_desktop_files: set[str] | None = None
+
+
+def desktop_files() -> set[str]:
+    """Desktop shortcuts, scanned once on first use: importing must not touch the shell."""
+    global _desktop_files
+    if _desktop_files is None:
+        _desktop_files = col.scan()
+    return _desktop_files
+
+
+def __getattr__(name: str) -> object:
+    if name == "files":  # keep the old module-level name working, but lazy
+        return desktop_files()
+    raise AttributeError(name)
 
 
 class _GUID(ctypes.Structure):
@@ -493,7 +507,7 @@ def extract_icons(
     origins: dict[str, IconOrigin] | None = None,
 ) -> dict[str, PILImage]:
     """Extract icons for supplied paths, defaulting to collected desktop links."""
-    paths = files if item_paths is None else item_paths
+    paths = desktop_files() if item_paths is None else item_paths
     images: dict[str, PILImage] = {}
     for item_path in paths:
         path = os.fspath(item_path)

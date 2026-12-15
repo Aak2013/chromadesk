@@ -1,7 +1,7 @@
 """chromadesk.arrange -- pack the icons onto the desktop grid.
 
 Vertical axis carries hue: rows are contiguous hue bands, and the hue circle is
-cut at its emptiest 10 degree segment so no band straddles a gap. Horizontal
+cut at its widest empty arc so no band straddles a gap. Horizontal
 axis carries lightness: inside a row the icons run from dark to light. Grays
 have no hue, so they keep their own band at the top.
 
@@ -21,17 +21,23 @@ from chromadesk.color import Oklch, colors_for
 from chromadesk.icons import IconOrigin, extract_icons
 from chromadesk.screen import grid_size
 
-HUE_BINS = 36  # 10 degree buckets for the ring cut
-
-
 def ring_cut(hues: list[float]) -> float:
-    """Hue where the circle is cut: start of the emptiest 10 degree bucket."""
+    """Hue where the circle is cut: the middle of the widest empty arc.
+
+    Counting empty 10 degree buckets does not work: a sparse list leaves most of
+    them empty, so the first one always wins and every layout starts at 0 degrees.
+    The gap between consecutive occupied hues is the real signal.
+    """
     if not hues:
         return 0.0
-    bins = [0] * HUE_BINS
-    for hue in hues:
-        bins[int(hue % 360 / 360 * HUE_BINS) % HUE_BINS] += 1
-    return bins.index(min(bins)) * 360 / HUE_BINS
+    ordered = sorted(hue % 360 for hue in hues)
+    widest, cut = -1.0, 0.0
+    for i, hue in enumerate(ordered):
+        following = ordered[(i + 1) % len(ordered)] + (360 if i + 1 == len(ordered) else 0)
+        gap = following - hue
+        if gap > widest:
+            widest, cut = gap, (hue + gap / 2) % 360
+    return cut
 
 
 def split(colors: dict[str, Oklch]) -> tuple[list[str], list[tuple[str, float]]]:
