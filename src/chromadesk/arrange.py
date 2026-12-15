@@ -5,11 +5,11 @@ cut at its widest empty arc so no band straddles a gap. Horizontal
 axis carries lightness: inside a row the icons run from dark to light. Grays
 have no hue, so they keep their own band at the top.
 
-Width comes from the desktop grid (chromadesk.screen), not from how many icons
-there happen to be: first take the rows needed at full grid width, then shrink
-the width to what those rows actually hold, so the block is a filled rectangle
-instead of a full row followed by a long ragged tail. The gray band is never
-split, so the width never drops below the number of grays.
+Width comes from the number of columns the caller allows, not from how many icons
+there happen to be: first take the rows needed at full width, then shrink the
+width to what those rows actually hold, so the block is a filled rectangle instead
+of a full row followed by a long ragged tail. The gray band is never split, so
+the width never drops below the number of grays.
 """
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from collections import Counter
 from chromadesk import log
 from chromadesk.color import Oklch, colors_for
 from chromadesk.icons import IconOrigin, extract_icons
-from chromadesk.screen import grid_size
 
 def ring_cut(hues: list[float]) -> float:
     """Hue where the circle is cut: the middle of the widest empty arc.
@@ -75,7 +74,7 @@ def build(colors: dict[str, Oklch], width: int) -> list[list[str]]:
     return pack(gray, width, colors) + pack([p for p, _ in huey], width, colors)
 
 
-def arrange() -> list[list[str]]:
+def arrange(cols: int = 12) -> list[list[str]]:
     origins: dict[str, IconOrigin] = {}
     icons = extract_icons(origins=origins)
     colors = colors_for(icons, origins)
@@ -87,14 +86,11 @@ def arrange() -> list[list[str]]:
     if len(colors) < len(icons):
         log.warning("%d of %d icons have no color and would be left out",
                     len(icons) - len(colors), len(icons))
-    cols, rows = grid_size()
     gray, _ = split(colors)
     width, height = block_size(len(colors), len(gray), cols)
     rect = build(colors, width)
-    if height > rows:
-        log.warning("Layout needs %d rows, the desktop only has %d", height, rows)
-    log.info("arranged %d icons (%d gray): %dx%d block, grid up to %dx%d",
-             len(colors), len(gray), width, height, cols, rows)
+    log.info("arranged %d icons (%d gray): %dx%d block within %d columns",
+             len(colors), len(gray), width, height, cols)
     log.info(repr(rect))
     return rect
 
