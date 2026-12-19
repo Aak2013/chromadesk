@@ -1,7 +1,10 @@
 """Pure layout logic: no shell calls, no pixels."""
 import unittest
 
-from chromadesk.arrange import block_size, build, pack, ring_cut, split
+from chromadesk.arrange import (
+    band_widths, block_size, build, build_bands, pack, ring_cut, split,
+    split_columns,
+)
 
 Oklch = tuple[float, float, float]
 
@@ -55,25 +58,74 @@ class SplitTest(unittest.TestCase):
         self.assertEqual(split({}), ([], []))
 
 
+class SplitColumnsTest(unittest.TestCase):
+    def test_width_is_proportional_to_counts(self):
+        # 15 gray vs 27 hued over 8 columns: 8*15/42 = 2.86 -> 3 + 5
+        self.assertEqual(split_columns(15, 27, 8), (3, 5))
+
+    def test_exact_ratio_needs_no_rounding(self):
+        # 15 vs 27 over 14 columns: 14*15/42 = 5 exactly -> 5 + 9, both 3 rows tall
+        self.assertEqual(split_columns(15, 27, 14), (5, 9))
+
+    def test_only_grays(self):
+        self.assertEqual(split_columns(5, 0, 7), (7, 0))
+
+    def test_only_hues(self):
+        self.assertEqual(split_columns(0, 24, 12), (0, 12))
+
+    def test_rounded_split(self):
+        self.assertEqual(split_columns(3, 5, 4), (2, 2))
+
+    def test_even_counts(self):
+        self.assertEqual(split_columns(1, 1, 8), (4, 4))
+
+
 class BlockSizeTest(unittest.TestCase):
     def test_empty(self):
         self.assertEqual(block_size(0, 0, 19), (0, 0))
 
     def test_this_machines_case(self):
-        # 42 icons, 15 of them gray, 19 grid columns -> 3 rows of 15
-        self.assertEqual(block_size(42, 15, 19), (15, 3))
+        # 42 icons, 15 of them gray: 3 rows of 19, shrunk to 14 = 5 gray + 9 hued,
+        # which lands on 3 rows on both sides with no empty cell
+        self.assertEqual(block_size(42, 15, 19), (14, 3))
 
-    def test_gray_band_is_never_split(self):
-        self.assertEqual(block_size(20, 16, 19), (16, 2))
-
-    def test_shrinks_narrower_than_the_grid(self):
+    def test_shrinks_to_a_filled_rectangle(self):
         self.assertEqual(block_size(24, 0, 19), (12, 2))
 
     def test_fits_in_one_row(self):
         self.assertEqual(block_size(5, 2, 19), (5, 1))
 
-    def test_never_wider_than_the_grid(self):
-        self.assertEqual(block_size(3, 40, 19), (19, 1))
+    def test_gray_band_is_never_a_thin_strip(self):
+        # 16 grays of 20 icons get 8 of the 10 columns, not 2
+        width, rows = block_size(20, 16, 19)
+        self.assertEqual((width, rows), (10, 2))
+        gray_cols, hued_cols = split_columns(16, 4, width)
+        self.assertEqual((gray_cols, hued_cols), (8, 2))
+
+
+class BandWidthsTest(unittest.TestCase):
+    def test_uses_the_seven_rows_left_by_parking(self):
+        # 43 icons (16 gray) on a 19x7 area: 3 gray rows x 6 cols + 4 hued rows x 7 cols
+        self.assertEqual(band_widths(43, 16, 19, 7), (6, 7))
+
+    def test_six_row_desktop_picks_a_wider_split(self):
+        gray_cols, color_cols = band_widths(43, 16, 19, 6)
+        rows = -(-16 // gray_cols) + -(-27 // color_cols)
+        self.assertEqual(rows, 6)
+        self.assertLessEqual(max(gray_cols, color_cols), 8)
+
+    def test_no_height_fits_falls_back_to_proportional_split(self):
+        width, _ = block_size(43, 16, 19)
+        self.assertEqual(band_widths(43, 16, 19, 2),
+                         split_columns(16, 27, width))
+
+    def test_narrow_column_limit_is_respected(self):
+        gray_cols, color_cols = band_widths(43, 16, 5, 7)
+        self.assertLessEqual(gray_cols, 5)
+        self.assertLessEqual(color_cols, 5)
+
+    def test_only_grays(self):
+        self.assertEqual(band_widths(16, 16, 19, 7), (3, 0))
 
 
 class PackTest(unittest.TestCase):
@@ -98,24 +150,44 @@ class BuildTest(unittest.TestCase):
             "c5": hue_color(0.7, 0.2, 60.0),
         }
 
-    def test_grays_get_their_own_leading_rows(self):
+    def test_grays_get_their_own_leading_columns(self):
+        # 3 grays + 5 hued over 4 columns -> 2 gray cols + 2 hued cols, 3 rows
         rect = build(self.colors(), 4)
-        self.assertEqual([len(row) for row in rect], [3, 4, 1])
-        self.assertEqual(sorted(rect[0]), ["g1", "g2", "g3"])
+        self.assertEqual([len(row) for row in rect], [4, 4, 4])
+        self.assertEqual(rect[0][:2], ["g2", "g1"])
+        self.assertEqual(rect[1][:2], ["g3", ""])
+        self.assertEqual(sorted(p for row in rect for p in row[:2] if p),
+                         ["g1", "g2", "g3"])
 
-    def test_every_row_is_sorted_by_lightness(self):
+    def test_each_band_is_sorted_by_lightness(self):
         colors = self.colors()
         for row in build(colors, 4):
-            self.assertEqual(row, sorted(row, key=lambda path: colors[path][0]))
+            gray = [p for p in row[:2] if p]
+            hued = [p for p in row[2:] if p]
+            self.assertEqual(gray, sorted(gray, key=lambda path: colors[path][0]))
+            self.assertEqual(hued, sorted(hued, key=lambda path: colors[path][0]))
 
     def test_every_icon_placed_exactly_once(self):
         colors = self.colors()
-        flat = [path for row in build(colors, 4) for path in row]
+        flat = [path for row in build(colors, 4) for path in row if path]
         self.assertEqual(sorted(flat), sorted(colors))
 
     def test_rows_never_exceed_the_requested_width(self):
         for row in build(self.colors(), 4):
             self.assertLessEqual(len(row), 4)
+
+    def test_bands_form_one_rectangle(self):
+        # 15 gray + 27 hued in 14 columns = 5 + 9, three rows each, no empty cell
+        colors = {f"g{i}": gray(0.1 * i) for i in range(1, 16)}
+        colors.update({f"c{i}": hue_color(0.5, 0.2, 10.0 * i) for i in range(1, 28)})
+        rect = build(colors, 14)
+        self.assertEqual([len(row) for row in rect], [14, 14, 14])
+        self.assertFalse(any(p == "" for row in rect for p in row))
+
+    def test_short_band_is_padded_not_shifted(self):
+        rect = build(self.colors(), 4)
+        # row 1 has only one gray: the hued band still starts at column 2
+        self.assertEqual(rect[1][2:], ["c3", "c4"])
 
     def test_empty_input(self):
         self.assertEqual(build({}, 5), [])

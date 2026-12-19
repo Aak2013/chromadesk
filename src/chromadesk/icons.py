@@ -2,26 +2,30 @@ from __future__ import annotations
 # AI generated
 import ctypes
 import os
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Generator, Iterable
+from typing import TYPE_CHECKING, Iterable
 from uuid import UUID
 
 import chromadesk as cd
 import chromadesk.collect as col
+from chromadesk._com import (
+    CLSCTX_INPROC_SERVER as _CLSCTX_INPROC_SERVER,
+    GUID as _GUID,
+    check_hresult as _check_hresult,
+    com_apartment as _com_apartment,
+    com_method as _com_method,
+    owned_com_pointer as _owned_com_pointer,
+)
 
 if TYPE_CHECKING:
     from PIL.Image import Image as PILImage
 
 
-_WINFUNCTYPE = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
-_RPC_E_CHANGED_MODE = -2147417850
 _DI_NORMAL = 0x0003
 _DIB_RGB_COLORS = 0
 _BI_RGB = 0
 _SIIGBF_RESIZETOFIT = 0
-_CLSCTX_INPROC_SERVER = 1
 _SLGP_RAWPATH = 0x0004
 _MAX_PATH = 32768
 
@@ -68,19 +72,6 @@ def __getattr__(name: str) -> object:
     if name == "files":  # keep the old module-level name working, but lazy
         return desktop_files()
     raise AttributeError(name)
-
-
-class _GUID(ctypes.Structure):
-    _fields_ = [
-        ("Data1", ctypes.c_uint32),
-        ("Data2", ctypes.c_uint16),
-        ("Data3", ctypes.c_uint16),
-        ("Data4", ctypes.c_ubyte * 8),
-    ]
-
-    @classmethod
-    def from_uuid(cls, value: UUID) -> _GUID:
-        return cls.from_buffer_copy(value.bytes_le)
 
 
 class _SIZE(ctypes.Structure):
@@ -198,48 +189,6 @@ def _win32_apis() -> tuple[ctypes.CDLL, ctypes.CDLL, ctypes.CDLL, ctypes.CDLL]:
     ]
     gdi32.GetObjectW.restype = ctypes.c_int
     return ole32, shell32, user32, gdi32
-
-
-def _check_hresult(result: int, operation: str) -> None:
-    if result < 0:
-        raise OSError(
-            f"{operation} failed (HRESULT 0x{result & 0xFFFFFFFF:08X})"
-        )
-
-
-@contextmanager
-def _com_apartment() -> Generator[None, None, None]:
-    ole32, _, _, _ = _win32_apis()
-    result = int(ole32.CoInitialize(None))
-    if result != _RPC_E_CHANGED_MODE:
-        _check_hresult(result, "CoInitialize")
-    try:
-        yield
-    finally:
-        if result != _RPC_E_CHANGED_MODE:
-            ole32.CoUninitialize()
-
-
-def _com_method(pointer: ctypes.c_void_p, index: int, result_type: type,
-                argument_types: list[type]):
-    vtable = ctypes.cast(
-        pointer, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))
-    ).contents
-    return ctypes.cast(
-        vtable[index],
-        _WINFUNCTYPE(result_type, ctypes.c_void_p, *argument_types),
-    )
-
-
-@contextmanager
-def _owned_com_pointer(
-    pointer: ctypes.c_void_p,
-) -> Generator[ctypes.c_void_p, None, None]:
-    try:
-        yield pointer
-    finally:
-        if pointer:
-            _com_method(pointer, 2, ctypes.c_ulong, [])(pointer)
 
 
 def _shell_item_hicon(item_path: str) -> tuple[ctypes.c_void_p, tuple[int, int]]:

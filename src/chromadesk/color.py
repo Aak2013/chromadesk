@@ -30,6 +30,7 @@ EXTREME_HI = 230          # ... or near-white: suspect background pixels
 EXTREME_WEIGHT = 0.25     # how much an extreme pixel counts
 OPAQUE_FALLBACK = 0.15    # if <15% pixels pass alpha filter, fall back to no filtering
 QUANT_BITS = 4            # quantize channels to 4 bits -> 16^3 buckets
+FALLBACK_ALPHA_POWER = 3  # low-opacity images: favour the opaque core over soft shadows
 
 Oklch = tuple[float, float, float]  # (L 0~1, C, H; H=-1 for achromatic colors)
 ACHROMATIC = 0.04  # below this chroma a color has no usable hue
@@ -60,6 +61,18 @@ def _counts(alpha: int, use_alpha: bool) -> bool:
     return not use_alpha or alpha > ALPHA_THRESHOLD
 
 
+def _weight(alpha: int, use_alpha: bool) -> float:
+    """Pixel weight: opaque pixels count fully, fallback fades low alpha fast.
+
+    A soft drop shadow can cover far more pixels than the artwork itself. With
+    linear alpha weighting that shadow wins the dominant-colour vote and a
+    colourful icon is reported as dark gray, so the fallback uses alpha cubed.
+    """
+    if use_alpha:
+        return 1.0
+    return (alpha / 255) ** FALLBACK_ALPHA_POWER
+
+
 def sample_icon(img: Image.Image) -> Sample | None:
     """Weighted dominant cluster of an RGBA image: mean RGB plus its confidence."""
     img = img.convert("RGBA")
@@ -82,9 +95,9 @@ def sample_icon(img: Image.Image) -> Sample | None:
     for (r, g, b, a), n in counter.items():
         if not _counts(a, use_alpha):
             continue
-        w = float(n) * (1.0 if use_alpha else a / 255)
+        w = float(n) * _weight(a, use_alpha)
         if min(r, g, b) > EXTREME_HI or max(r, g, b) < EXTREME_LO:
-            w = n * EXTREME_WEIGHT
+            w *= EXTREME_WEIGHT
         bucket = _quantize((r, g, b))
         weighted[bucket] = weighted.get(bucket, 0.0) + w
 
@@ -99,7 +112,7 @@ def sample_icon(img: Image.Image) -> Sample | None:
         if not _counts(a, use_alpha):
             continue
         if _quantize((r, g, b)) == peak:
-            weight = n * (1.0 if use_alpha else a / 255)
+            weight = n * _weight(a, use_alpha)
             sum_r += r * weight
             sum_g += g * weight
             sum_b += b * weight
